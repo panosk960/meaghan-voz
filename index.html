@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Meaghan — Voz Móvil</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#040711;color:#e2e8f0;font-family:'Segoe UI',system-ui,sans-serif;padding:20px;box-sizing:border-box}
+    .box{max-width:520px;width:100%;background:rgba(13,20,36,.94);border:1px solid rgba(52,211,153,.35);border-radius:16px;padding:24px;text-align:center}
+    h1{margin:0 0 10px;font-size:21px;color:#34d399}
+    p{margin:0 0 18px;font-size:15px;line-height:1.5;color:#cbd5e1;min-height:48px}
+    button{background:#34d399;color:#040711;border:none;border-radius:10px;padding:12px 20px;font-size:15px;font-weight:700;cursor:pointer;margin:4px}
+    .sec{background:#1e293b;color:#cbd5e1;font-weight:600;font-size:13px}
+    small{display:block;margin-top:14px;color:#94a3b8;font-size:12px}
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Meaghan — Voz Abierta</h1>
+    <p id="estado">Pulsa "Activar voz" para iniciar el saludo y dejar el micrófono abierto.</p>
+    <button onclick="activar()">Activar voz</button>
+    <button class="sec" onclick="cambiarToken()">Cambiar clave</button>
+    <small id="log">En espera...</small>
+  </div>
+  <script>
+    var EXEC_URL = "https://" + "https://google.com";
+    var activo = false;
+    var hablando = false;
+    var ventanaHasta = 0;
+    var historial = [];
+    var rec = null;
+
+    function obtenerToken() {
+      var t = localStorage.getItem("MEAGHAN_TOKEN_VOZ") || "";
+      if (!t) {
+        t = (prompt("Ingresa tu TOKEN_VOZ (se guarda solo en este dispositivo):", "") || "").trim();
+        if (t) localStorage.setItem("MEAGHAN_TOKEN_VOZ", t);
+      }
+      return t;
+    }
+
+    function cambiarToken() {
+      localStorage.removeItem("MEAGHAN_TOKEN_VOZ");
+      obtenerToken();
+    }
+
+    function saludoHora() {
+      var h = Number(new Date().toLocaleTimeString("en-US", { timeZone: "America/Panama", hour: "2-digit", hour12: false }));
+      if (h < 12) return "Buenos días, Panayotis.";
+      if (h < 19) return "Buenas tardes, Panayotis.";
+      return "Buenas noches, Panayotis.";
+    }
+
+    function elegirVoz() {
+      var vs = speechSynthesis.getVoices();
+      var fem = /dalia|sabina|helena|paulina|paloma|salom|elvira|laura|monica|sofia|camila|female|mujer/i;
+      var masc = /raul|pablo|jorge|diego|carlos|alvaro|alonso|david|mark|george|male|hombre/i;
+      var es = vs.filter(function(v) { return v.lang.toLowerCase().indexOf("es") === 0 && !masc.test(v.name); });
+      return es.find(function(v) { return fem.test(v.name) && /natural|neural/i.test(v.name); })
+        || es.find(function(v) { return fem.test(v.name); })
+        || es[0]
+        || null;
+    }
+
+    function hablar(texto) {
+      document.getElementById("estado").innerText = texto;
+      hablando = true;
+      speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(texto);
+      u.lang = "es-MX";
+      u.rate = 1.03;
+      var v = elegirVoz();
+      if (v) {
+        u.voice = v;
+        u.pitch = /natural|neural/i.test(v.name) ? 1.02 : 1.14;
+      }
+      u.onend = function() {
+        hablando = false;
+        ventanaHasta = Date.now() + 12000;
+      };
+      u.onerror = function() {
+        hablando = false;
+      };
+      speechSynthesis.speak(u);
+    }
+
+    function escuchar() {
+      var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR || rec) return;
+      rec = new SR();
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.lang = "es-PA";
+      rec.onresult = function(e) {
+        if (hablando) return;
+        var frase = e.results[e.results.length - 1][0].transcript.trim();
+        var enVentana = Date.now() <= ventanaHasta;
+        var diceNombre = /meaghan|megan|mígan/i.test(frase);
+        if (!frase || (!enVentana && !diceNombre)) return;
+        var limpia = frase.replace(/^(hola\s+)?(meaghan|megan|mígan)[,.\s]*/i, "").trim();
+        if (!limpia) return;
+
+        var token = obtenerToken();
+        if (!token) return;
+
+        document.getElementById("log").innerText = "Tú: " + limpia;
+        historial.push("Panayotis: " + limpia);
+        if (historial.length > 6) historial = historial.slice(-6);
+
+        fetch(EXEC_URL, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ token: token, frase: limpia, historial: historial.join("\n") })
+        })
+        .then(function(r) { return r.text(); })
+        .then(function(txt) {
+          var res = JSON.parse(txt);
+          var voz = res.respuesta_voz || "Listo.";
+          historial.push("Meaghan: " + voz);
+          if (historial.length > 6) historial = historial.slice(-6);
+          if (res.url) window.open(res.url, "_blank");
+          hablar(voz);
+        })
+        .catch(function(err) {
+          document.getElementById("log").innerText = "Detalle: " + err.message;
+          hablar("No pude conectar con Apps Script.");
+        });
+      };
+      rec.onend = function() {
+        if (activo) {
+          setTimeout(function() {
+            try { rec.start(); } catch (err) {}
+          }, 500);
+        }
+      };
+      try { rec.start(); } catch (err) {}
+    }
+
+    function activar() {
+      if (!obtenerToken()) return;
+      activo = true;
+      escuchar();
+      hablar(saludoHora() + " ¿Por dónde empezamos hoy?");
+    }
+  </script>
+</body>
+</html>
