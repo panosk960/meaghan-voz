@@ -31,6 +31,7 @@
     var rec = null;
     var bufferVoz = "";
     var timerEnvio = null;
+    var timerHabla = null;
 
     function obtenerToken() {
       var t = localStorage.getItem("MEAGHAN_TOKEN_VOZ") || "";
@@ -67,7 +68,9 @@
     function hablar(texto) {
       document.getElementById("estado").innerText = texto;
       hablando = true;
+      clearTimeout(timerHabla);
       speechSynthesis.cancel();
+      speechSynthesis.resume();
       var u = new SpeechSynthesisUtterance(texto);
       u.lang = "es-MX";
       u.rate = 1.03;
@@ -76,13 +79,18 @@
         u.voice = v;
         u.pitch = /natural|neural/i.test(v.name) ? 1.02 : 1.14;
       }
-      u.onend = function() {
+      function liberar() {
+        clearTimeout(timerHabla);
         hablando = false;
-        ventanaHasta = Date.now() + 12000;
-      };
-      u.onerror = function() {
-        hablando = false;
-      };
+        ventanaHasta = Date.now() + 45000;
+        document.getElementById("log").innerText = "Escuchando...";
+        if (activo && rec) {
+          try { rec.start(); } catch (err) {}
+        }
+      }
+      u.onend = liberar;
+      u.onerror = liberar;
+      timerHabla = setTimeout(liberar, Math.max(4000, texto.length * 85));
       speechSynthesis.speak(u);
     }
 
@@ -142,6 +150,13 @@
           bufferVoz = "";
           enviarOrdenCompleta(completa);
         }, 2200);
+      };
+      rec.onerror = function() {
+        if (activo) {
+          setTimeout(function() {
+            try { rec.start(); } catch (err) {}
+          }, 400);
+        }
       };
       rec.onend = function() {
         if (activo) {
